@@ -12,6 +12,8 @@ Phase 2 is in progress. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in 
 
 The connected development project is `doyhnvenestaffvhrbhk` in `ap-south-1`. Its two migrations have been applied. The local ignored `.env.local` contains only its public URL and publishable browser key. Google OAuth and redirect URLs still need dashboard configuration before that sign-in route can work. A live two-user ownership test remains pending.
 
+Text posts now enter a per-account IndexedDB draft queue before upload. Pending drafts retry when the app comes online or is reopened; the entry `client_id` uniqueness constraint prevents duplicate posts after an uncertain network response. A signed-in reader can see and manually retry pending drafts. Drafts stay on this device until acknowledged by the server; signing out hides another account's drafts but does not erase them. This local browser storage is not encrypted and should only be used on a trusted device for sensitive notes. Photos and voice notes are not yet queued.
+
 Use Node 22.19.0 (see `.nvmrc`) and npm. Dependencies are exactly pinned with a committed lockfile.
 
 ```sh

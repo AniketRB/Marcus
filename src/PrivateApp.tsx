@@ -1,6 +1,7 @@
 import React from "react";
 import type { Session } from "@supabase/supabase-js";
 import { addBook, loadBooks, supabase, type ReaderBook } from "./supabase";
+import { listDrafts, removeDraft, saveDraft, type Draft } from "./drafts";
 
 export function PrivateApp() {
   const [session, setSession] = React.useState<Session | null>(null);
@@ -101,6 +102,9 @@ function Reader({ session }: { session: Session }) {
   const [page, setPage] = React.useState("");
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [pending, setPending] = React.useState<Draft[]>([]);
+  const [syncing, setSyncing] = React.useState(false);
+  const syncInFlight = React.useRef(false);
   React.useEffect(() => {
     let active = true;
     void loadBooks()
@@ -131,6 +135,77 @@ function Reader({ session }: { session: Session }) {
       active = false;
     };
   }, [selected]);
+  React.useEffect(() => {
+    let active = true;
+    void listDrafts(session.user.id)
+      .then((data) => {
+        if (active) setPending(data);
+      })
+      .catch((e) => {
+        if (active) setError(`Local drafts unavailable: ${String(e)}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session.user.id]);
+  async function syncPending() {
+    if (!navigator.onLine || syncInFlight.current) return;
+    syncInFlight.current = true;
+    setSyncing(true);
+    try {
+      const drafts = await listDrafts(session.user.id);
+      for (const draft of drafts) {
+        const payload = {
+          owner_id: draft.ownerId,
+          book_id: draft.bookId,
+          client_id: draft.clientId,
+          type: "post",
+          user_note: draft.note,
+          page_ref: draft.pageRef,
+        };
+        const { data, error: insertError } = await supabase!
+          .from("entries")
+          .insert(payload)
+          .select("id,user_note,page_ref")
+          .single();
+        if (insertError && insertError.code !== "23505") throw insertError;
+        let acknowledged = data;
+        if (insertError?.code === "23505") {
+          const result = await supabase!
+            .from("entries")
+            .select("id,user_note,page_ref")
+            .eq("client_id", draft.clientId)
+            .single();
+          if (result.error) throw result.error;
+          acknowledged = result.data;
+        }
+        await removeDraft(draft.clientId);
+        if (acknowledged && selected === draft.bookId)
+          setEntries((current) =>
+            current.some((e) => e.id === acknowledged.id)
+              ? current
+              : [acknowledged, ...current],
+          );
+      }
+      setPending(await listDrafts(session.user.id));
+      setError("");
+    } catch (caught) {
+      setError(`Draft kept on this device. Sync failed: ${String(caught)}`);
+    } finally {
+      setSyncing(false);
+      syncInFlight.current = false;
+    }
+  }
+  React.useEffect(() => {
+    const listener = () => {
+      void syncPending();
+    };
+    window.addEventListener("online", listener);
+    return () => window.removeEventListener("online", listener);
+  });
+  React.useEffect(() => {
+    if (pending.length && navigator.onLine) void syncPending();
+  }, [pending.length, session.user.id]);
   async function createBook(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -157,25 +232,30 @@ function Reader({ session }: { session: Session }) {
   async function createPost(e: React.FormEvent) {
     e.preventDefault();
     if (!selected || !note.trim()) return;
+    const originalNote = note;
+    const originalPage = page;
     setBusy(true);
     setError("");
-    const { data, error: insertError } = await supabase!
-      .from("entries")
-      .insert({
-        owner_id: session.user.id,
-        book_id: selected,
-        client_id: crypto.randomUUID(),
-        type: "post",
-        user_note: note.trim(),
-        page_ref: page.trim() || null,
-      })
-      .select("id,user_note,page_ref")
-      .single();
-    if (insertError) setError(insertError.message);
-    else {
-      setEntries((current) => [data, ...current]);
+    try {
+      const draft: Draft = {
+        clientId: crypto.randomUUID(),
+        ownerId: session.user.id,
+        bookId: selected,
+        note: note.trim(),
+        pageRef: page.trim() || null,
+        createdAt: new Date().toISOString(),
+      };
+      await saveDraft(draft);
+      setPending((current) => [...current, draft]);
       setNote("");
       setPage("");
+      if (navigator.onLine) await syncPending();
+    } catch (caught) {
+      setNote(originalNote);
+      setPage(originalPage);
+      setError(
+        `Could not save locally; your text is still here. ${String(caught)}`,
+      );
     }
     setBusy(false);
   }
@@ -197,6 +277,18 @@ function Reader({ session }: { session: Session }) {
       {selected ? (
         <>
           <button onClick={() => setSelected(null)}>← All books</button>
+          {pending.length > 0 && (
+            <p role="status">
+              {pending.length} draft{pending.length === 1 ? "" : "s"} saved on
+              this device, awaiting sync.{" "}
+              <button
+                disabled={syncing || !navigator.onLine}
+                onClick={() => void syncPending()}
+              >
+                {syncing ? "Syncing…" : "Sync now"}
+              </button>
+            </p>
+          )}
           <form onSubmit={createPost}>
             <h2>New post</h2>
             <label>
