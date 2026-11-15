@@ -31,4 +31,36 @@ describe("private offline drafts", () => {
     expect(await listDrafts("bob")).toHaveLength(1);
     await removeDraft(bob.clientId);
   });
+  it("keeps photo and audio blobs intact until the post is acknowledged", async () => {
+    const draft: Draft = {
+      clientId: crypto.randomUUID(),
+      ownerId: "media-reader",
+      bookId: "book-1",
+      note: "I noticed this",
+      pageRef: null,
+      createdAt: new Date().toISOString(),
+      media: [
+        {
+          id: crypto.randomUUID(),
+          kind: "photo",
+          blob: new Blob(["photo bytes"], { type: "image/jpeg" }),
+          mime: "image/jpeg",
+          name: "page.jpg",
+        },
+        {
+          id: crypto.randomUUID(),
+          kind: "audio",
+          blob: new Blob(["audio bytes"], { type: "audio/webm" }),
+          mime: "audio/webm",
+          name: "voice-note",
+        },
+      ],
+    };
+    await saveDraft(draft);
+    const [restored] = await listDrafts("media-reader");
+    expect(restored.media).toHaveLength(2);
+    expect(await restored.media![0].blob.text()).toBe("photo bytes");
+    expect(await restored.media![1].blob.text()).toBe("audio bytes");
+    await removeDraft(draft.clientId);
+  });
 });

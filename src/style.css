@@ -1238,3 +1238,26 @@ dialog p {
 .private-app section[aria-label] {
   margin-top: 25px;
 }
+.entry-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+}
+.entry-media img {
+  max-width: min(100%, 320px);
+  max-height: 420px;
+  object-fit: contain;
+  border: 1px solid var(--line);
+}
+.entry-media audio {
+  max-width: 100%;
+}
+.input-hint {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 10px 0;
+}
+.private-app input[type="file"] {
+  border-style: dashed;
+}

@@ -5,7 +5,8 @@ export default defineConfig({
   webServer: {
     command: "npm run dev -- --port 5175",
     url: "http://127.0.0.1:5175",
-    reuseExistingServer: !process.env.CI,
+    env: { VITE_SUPABASE_URL: "", VITE_SUPABASE_ANON_KEY: "" },
+    reuseExistingServer: false,
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 1000 } } },

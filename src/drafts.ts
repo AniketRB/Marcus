@@ -5,6 +5,15 @@ export type Draft = {
   note: string;
   pageRef: string | null;
   createdAt: string;
+  media?: DraftMedia[];
+};
+
+export type DraftMedia = {
+  id: string;
+  kind: "photo" | "audio";
+  blob: Blob;
+  mime: string;
+  name: string;
 };
 
 const database = "marginalia-drafts";

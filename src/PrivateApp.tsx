@@ -3,6 +3,57 @@ import type { Session } from "@supabase/supabase-js";
 import { addBook, loadBooks, supabase, type ReaderBook } from "./supabase";
 import { listDrafts, removeDraft, saveDraft, type Draft } from "./drafts";
 import { speechAvailable, startDictation } from "./speech";
+import { mediaPath, prepareMedia } from "./media";
+import type { DraftMedia } from "./drafts";
+
+function EntryMedia({ paths }: { paths: string[] }) {
+  const [urls, setUrls] = React.useState<{ path: string; url: string }[]>([]);
+  React.useEffect(() => {
+    let active = true;
+    void Promise.all(
+      paths.map(async (path) => {
+        const result = await supabase!.storage
+          .from("post-media")
+          .createSignedUrl(path, 60 * 15);
+        return result.data?.signedUrl
+          ? { path, url: result.data.signedUrl }
+          : null;
+      }),
+    ).then((items) => {
+      if (active)
+        setUrls(
+          items.filter(
+            (item): item is { path: string; url: string } => item !== null,
+          ),
+        );
+    });
+    return () => {
+      active = false;
+    };
+  }, [paths.join("|")]);
+  return (
+    <div className="entry-media">
+      {urls.map((item) =>
+        /\.(jpg|png|webp)$/.test(item.path) ? (
+          <img
+            key={item.path}
+            src={item.url}
+            alt="Reader's attached photo"
+            loading="lazy"
+          />
+        ) : (
+          <audio
+            key={item.path}
+            src={item.url}
+            controls
+            preload="none"
+            aria-label="Reader's voice note"
+          />
+        ),
+      )}
+    </div>
+  );
+}
 
 export function PrivateApp() {
   const [session, setSession] = React.useState<Session | null>(null);
@@ -24,7 +75,11 @@ export function PrivateApp() {
         Opening your library…
       </main>
     );
-  return session ? <Reader session={session} /> : <Auth />;
+  return session ? (
+    <Reader key={session.user.id} session={session} />
+  ) : (
+    <Auth />
+  );
 }
 
 function Auth() {
@@ -93,7 +148,12 @@ function Reader({ session }: { session: Session }) {
   const [books, setBooks] = React.useState<ReaderBook[]>([]);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [entries, setEntries] = React.useState<
-    { id: string; user_note: string; page_ref: string | null }[]
+    {
+      id: string;
+      user_note: string;
+      page_ref: string | null;
+      media_refs?: string[];
+    }[]
   >([]);
   const [title, setTitle] = React.useState("");
   const [author, setAuthor] = React.useState("");
@@ -101,8 +161,15 @@ function Reader({ session }: { session: Session }) {
   const [edition, setEdition] = React.useState("");
   const [note, setNote] = React.useState("");
   const [page, setPage] = React.useState("");
+  const [media, setMedia] = React.useState<DraftMedia[]>([]);
+  const [recording, setRecording] = React.useState(false);
+  const recorder = React.useRef<MediaRecorder | null>(null);
+  const audioStream = React.useRef<MediaStream | null>(null);
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [displayName, setDisplayName] = React.useState("");
+  const [profileSaved, setProfileSaved] = React.useState(false);
+  const [profileLoaded, setProfileLoaded] = React.useState(false);
   const [pending, setPending] = React.useState<Draft[]>([]);
   const [syncing, setSyncing] = React.useState(false);
   const syncInFlight = React.useRef(false);
@@ -149,11 +216,45 @@ function Reader({ session }: { session: Session }) {
     };
   }, [session.user.id]);
   React.useEffect(() => {
+    let active = true;
+    void supabase!
+      .from("profiles")
+      .select("display_name")
+      .eq("id", session.user.id)
+      .maybeSingle()
+      .then(({ data, error: profileError }) => {
+        if (!active) return;
+        if (profileError) setError(profileError.message);
+        else if (data?.display_name) {
+          setDisplayName(data.display_name);
+          setProfileSaved(true);
+        }
+        setProfileLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session.user.id]);
+  async function saveProfile(event: React.FormEvent) {
+    event.preventDefault();
+    const { error: profileError } = await supabase!
+      .from("profiles")
+      .upsert(
+        { id: session.user.id, display_name: displayName.trim() },
+        { onConflict: "id" },
+      );
+    if (profileError) setError(profileError.message);
+    else {
+      setProfileSaved(true);
+      setError("");
+    }
+  }
+  React.useEffect(() => {
     if (!selected) return;
     let active = true;
     void supabase!
       .from("entries")
-      .select("id,user_note,page_ref")
+      .select("id,user_note,page_ref,media_refs")
       .eq("book_id", selected)
       .order("created_at", { ascending: false })
       .then(({ data, error: queryError }) => {
@@ -185,6 +286,18 @@ function Reader({ session }: { session: Session }) {
     try {
       const drafts = await listDrafts(session.user.id);
       for (const draft of drafts) {
+        const paths: string[] = [];
+        for (const attachment of draft.media ?? []) {
+          const path = mediaPath(draft.ownerId, draft.clientId, attachment);
+          const uploaded = await supabase!.storage
+            .from("post-media")
+            .upload(path, attachment.blob, {
+              upsert: true,
+              contentType: attachment.mime,
+            });
+          if (uploaded.error) throw uploaded.error;
+          paths.push(path);
+        }
         const payload = {
           owner_id: draft.ownerId,
           book_id: draft.bookId,
@@ -192,18 +305,19 @@ function Reader({ session }: { session: Session }) {
           type: "post",
           user_note: draft.note,
           page_ref: draft.pageRef,
+          media_refs: paths,
         };
         const { data, error: insertError } = await supabase!
           .from("entries")
           .insert(payload)
-          .select("id,user_note,page_ref")
+          .select("id,user_note,page_ref,media_refs")
           .single();
         if (insertError && insertError.code !== "23505") throw insertError;
         let acknowledged = data;
         if (insertError?.code === "23505") {
           const result = await supabase!
             .from("entries")
-            .select("id,user_note,page_ref")
+            .select("id,user_note,page_ref,media_refs")
             .eq("client_id", draft.clientId)
             .single();
           if (result.error) throw result.error;
@@ -261,7 +375,7 @@ function Reader({ session }: { session: Session }) {
   }
   async function createPost(e: React.FormEvent) {
     e.preventDefault();
-    if (!selected || !note.trim()) return;
+    if (!selected || (!note.trim() && !media.length)) return;
     const originalNote = note;
     const originalPage = page;
     setBusy(true);
@@ -274,11 +388,13 @@ function Reader({ session }: { session: Session }) {
         note: note.trim(),
         pageRef: page.trim() || null,
         createdAt: new Date().toISOString(),
+        media,
       };
       await saveDraft(draft);
       setPending((current) => [...current, draft]);
       setNote("");
       setPage("");
+      setMedia([]);
       if (navigator.onLine) await syncPending();
     } catch (caught) {
       setNote(originalNote);
@@ -289,6 +405,72 @@ function Reader({ session }: { session: Session }) {
     }
     setBusy(false);
   }
+  function addPhoto(file: File | undefined) {
+    if (!file) return;
+    try {
+      setMedia((current) => [
+        ...current,
+        prepareMedia(file, "photo", file.name),
+      ]);
+      setError("");
+    } catch (caught) {
+      setError(String(caught));
+    }
+  }
+  async function toggleRecording() {
+    if (recorder.current?.state === "recording") {
+      recorder.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setError(
+        "Audio recording is unavailable in this browser. You can type your note.",
+      );
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioStream.current = stream;
+      const chunks: BlobPart[] = [];
+      const recorderInstance = new MediaRecorder(stream);
+      recorder.current = recorderInstance;
+      recorderInstance.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorderInstance.onerror = () =>
+        setError("Audio recording stopped. Please try again.");
+      recorderInstance.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        audioStream.current = null;
+        recorder.current = null;
+        setRecording(false);
+        try {
+          const blob = new Blob(chunks, {
+            type: recorderInstance.mimeType || "audio/webm",
+          });
+          setMedia((current) => [
+            ...current,
+            prepareMedia(blob, "audio", "voice-note"),
+          ]);
+        } catch (caught) {
+          setError(String(caught));
+        }
+      };
+      recorderInstance.start();
+      setRecording(true);
+      setError("");
+    } catch (caught) {
+      setError(`Microphone access failed: ${String(caught)}`);
+    }
+  }
+  React.useEffect(
+    () => () => {
+      if (recorder.current?.state === "recording") recorder.current.stop();
+      audioStream.current?.getTracks().forEach((track) => track.stop());
+    },
+    [],
+  );
   return (
     <main className="private-app">
       <header>
@@ -304,7 +486,23 @@ function Reader({ session }: { session: Session }) {
           : "Your library."}
       </h1>
       {error && <p role="alert">{error}</p>}
-      {selected ? (
+      {!profileLoaded ? (
+        <p role="status">Opening your library…</p>
+      ) : !profileSaved ? (
+        <form onSubmit={saveProfile}>
+          <h2>What should we call you?</h2>
+          <label>
+            Your name
+            <input
+              required
+              maxLength={80}
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+            />
+          </label>
+          <button className="primary">Continue to your library</button>
+        </form>
+      ) : selected ? (
         <>
           <button onClick={() => setSelected(null)}>← All books</button>
           {pending.length > 0 && (
@@ -324,7 +522,6 @@ function Reader({ session }: { session: Session }) {
             <label>
               Your thought
               <textarea
-                required
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -343,10 +540,57 @@ function Reader({ session }: { session: Session }) {
                 : "Dictation is unavailable in this browser; type your note."}
             </p>
             <label>
+              Attach a photo
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                capture="environment"
+                onChange={(event) => {
+                  addPhoto(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => void toggleRecording()}
+              aria-pressed={recording}
+            >
+              {recording ? "Stop voice recording" : "Record a voice note"}
+            </button>
+            {media.length > 0 && (
+              <ul aria-label="Attached media">
+                {media.map((item) => (
+                  <li key={item.id}>
+                    {item.kind === "photo" ? "Photo" : "Voice note"}:{" "}
+                    {item.name}{" "}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMedia((current) =>
+                          current.filter((x) => x.id !== item.id),
+                        )
+                      }
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="input-hint">
+              Voice recordings are kept with the post. You can edit or type the
+              transcript above; automatic fallback transcription comes with the
+              assisted-reading phase.
+            </p>
+            <label>
               Page or chapter
               <input value={page} onChange={(e) => setPage(e.target.value)} />
             </label>
-            <button className="primary" disabled={busy}>
+            <button
+              className="primary"
+              disabled={busy || recording || (!note.trim() && !media.length)}
+            >
               Save to journal
             </button>
           </form>
@@ -355,6 +599,9 @@ function Reader({ session }: { session: Session }) {
               <article className="entry" key={entry.id}>
                 <span className="eyebrow">{entry.page_ref || "UNPLACED"}</span>
                 <p>{entry.user_note}</p>
+                {!!entry.media_refs?.length && (
+                  <EntryMedia paths={entry.media_refs} />
+                )}
               </article>
             ))}
           </section>

@@ -4,17 +4,19 @@ A private reading companion and self-assembling journal, with an opt-in gallery 
 
 ## Current state
 
-The founder approved the build plan on 2026-11-08. Phase 1 provides a runnable design preview of Library, Journal, Ask and Gallery, a portable Hono health API, PWA shell and automated quality checks. Sample content is illustrative. Accounts, AI, persistence and actual publication are not connected. Phase 2 awaits interface review.
+The founder approved the build plan on 2026-11-08. Phase 1 provides a runnable design preview of Library, Journal, Ask and Gallery, a portable Hono health API, PWA shell and automated quality checks. Sample content in the preview is illustrative. Phase 2 adds the private account and journal path when Supabase is configured. AI and public gallery publication are not connected.
 
 ## Run the preview
 
-Phase 2 is in progress. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in an ignored `.env.local` to enable the private account, book and text-post flow. Apply `supabase/migrations/202611100001_private_library.sql` to a development Supabase project first. Email confirmation and Google OAuth must be configured in that project. Without configuration, the Phase 1 design preview continues to run.
+Phase 2 is in progress. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in an ignored `.env.local` to enable the private account, book and journal flow. Apply the three files in `supabase/migrations` in filename order to a development Supabase project first. Email confirmation and Google OAuth must be configured in that project. Without configuration, the Phase 1 design preview continues to run.
 
-The connected development project is `doyhnvenestaffvhrbhk` in `ap-south-1`. Its two migrations have been applied. The local ignored `.env.local` contains only its public URL and publishable browser key. Google OAuth and redirect URLs still need dashboard configuration before that sign-in route can work. A live two-user ownership test remains pending.
+The connected development project is `doyhnvenestaffvhrbhk` in `ap-south-1`. All three migrations have been applied. The local ignored `.env.local` contains only its public URL and publishable browser key. Google OAuth and redirect URLs still need dashboard configuration before that sign-in route can work. Transactional two-user RLS probes confirmed a second account sees zero of the first account's books, entries and media objects. Real browser sessions and uploads remain to be verified.
 
-Text posts now enter a per-account IndexedDB draft queue before upload. Pending drafts retry when the app comes online or is reopened; the entry `client_id` uniqueness constraint prevents duplicate posts after an uncertain network response. A signed-in reader can see and manually retry pending drafts. Drafts stay on this device until acknowledged by the server; signing out hides another account's drafts but does not erase them. This local browser storage is not encrypted and should only be used on a trusted device for sensitive notes. Photos and voice notes are not yet queued.
+Posts with text, photos or voice notes enter a per-account IndexedDB draft queue before upload. Pending drafts retry when the app comes online or is reopened; the entry `client_id` uniqueness constraint prevents duplicate posts after an uncertain network response. A signed-in reader can see and manually retry pending drafts. Drafts stay on this device until acknowledged by the server; signing out hides another account's drafts but does not erase them. This local browser storage is not encrypted and should only be used on a trusted device for sensitive notes.
 
-Supported browsers can dictate text into a post through the browser's speech recognition. The reader can edit the transcript before saving, and the text then uses the same local draft queue. Browser speech recognition may use a remote service and may not work offline. Recording and transcription fallback is still pending.
+Supported browsers can dictate text into a post through the browser's speech recognition. The reader can edit the transcript before saving, and the text then uses the same local draft queue. Browser speech recognition may use a remote service and may not work offline.
+
+The private `post-media` bucket accepts photos and recordings up to 10 MB. They are saved in the account's local draft queue, uploaded to owner-scoped paths, and shown through short-lived signed links. A browser can record audio without speech recognition, but automated transcription of that recording is still a later integration; readers can type the transcript. The bucket migration is applied to the development project. A real upload and cross-account signed-URL test remains pending.
 
 Use Node 22.19.0 (see `.nvmrc`) and npm. Dependencies are exactly pinned with a committed lockfile.
 
@@ -34,7 +36,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-`npm run build` creates the production PWA in `dist`. Test service-worker behavior with a production preview; it is not enabled in development. Fonts currently load from Google Fonts with local serif/sans fallbacks. Real-device installation and offline draft storage are not yet verified/implemented.
+`npm run build` creates the production PWA in `dist`. Test service-worker behavior with a production preview; it is not enabled in development. Fonts currently load from Google Fonts with local serif/sans fallbacks. IndexedDB draft persistence is covered by unit tests; real-device installation and offline/reconnect behavior remain to be verified.
 
 ## Product and decisions
 
