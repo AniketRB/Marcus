@@ -14,6 +14,8 @@ The connected development project is `doyhnvenestaffvhrbhk` in `ap-south-1`. Its
 
 Text posts now enter a per-account IndexedDB draft queue before upload. Pending drafts retry when the app comes online or is reopened; the entry `client_id` uniqueness constraint prevents duplicate posts after an uncertain network response. A signed-in reader can see and manually retry pending drafts. Drafts stay on this device until acknowledged by the server; signing out hides another account's drafts but does not erase them. This local browser storage is not encrypted and should only be used on a trusted device for sensitive notes. Photos and voice notes are not yet queued.
 
+Supported browsers can dictate text into a post through the browser's speech recognition. The reader can edit the transcript before saving, and the text then uses the same local draft queue. Browser speech recognition may use a remote service and may not work offline. Recording and transcription fallback is still pending.
+
 Use Node 22.19.0 (see `.nvmrc`) and npm. Dependencies are exactly pinned with a committed lockfile.
 
 ```sh

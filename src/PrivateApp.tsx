@@ -2,6 +2,7 @@ import React from "react";
 import type { Session } from "@supabase/supabase-js";
 import { addBook, loadBooks, supabase, type ReaderBook } from "./supabase";
 import { listDrafts, removeDraft, saveDraft, type Draft } from "./drafts";
+import { speechAvailable, startDictation } from "./speech";
 
 export function PrivateApp() {
   const [session, setSession] = React.useState<Session | null>(null);
@@ -105,6 +106,35 @@ function Reader({ session }: { session: Session }) {
   const [pending, setPending] = React.useState<Draft[]>([]);
   const [syncing, setSyncing] = React.useState(false);
   const syncInFlight = React.useRef(false);
+  const stopSpeech = React.useRef<(() => void) | null>(null);
+  const [dictating, setDictating] = React.useState(false);
+  React.useEffect(() => () => stopSpeech.current?.(), []);
+  function toggleDictation() {
+    if (stopSpeech.current) {
+      stopSpeech.current();
+      stopSpeech.current = null;
+      setDictating(false);
+      return;
+    }
+    try {
+      stopSpeech.current = startDictation(
+        (text) =>
+          setNote(
+            (current) =>
+              `${current}${current && !/\s$/.test(current) ? " " : ""}${text}`,
+          ),
+        () => {
+          stopSpeech.current = null;
+          setDictating(false);
+        },
+        (reason) => setError(reason),
+      );
+      setDictating(true);
+      setError("");
+    } catch (caught) {
+      setError(String(caught));
+    }
+  }
   React.useEffect(() => {
     let active = true;
     void loadBooks()
@@ -299,6 +329,19 @@ function Reader({ session }: { session: Session }) {
                 onChange={(e) => setNote(e.target.value)}
               />
             </label>
+            <button
+              type="button"
+              onClick={toggleDictation}
+              disabled={!speechAvailable()}
+              aria-pressed={dictating}
+            >
+              {dictating ? "Stop dictation" : "Dictate a note"}
+            </button>
+            <p className="input-hint">
+              {speechAvailable()
+                ? "Review and edit the transcript before saving. Your browser may process speech online."
+                : "Dictation is unavailable in this browser; type your note."}
+            </p>
             <label>
               Page or chapter
               <input value={page} onChange={(e) => setPage(e.target.value)} />
