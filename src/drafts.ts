@@ -28,50 +28,38 @@ function openDrafts(): Promise<IDBDatabase> {
 }
 async function transaction<T>(
   mode: IDBTransactionMode,
-  operation: (
-    store: IDBObjectStore,
-    resolve: (value: T) => void,
-    reject: (reason: unknown) => void,
-  ) => void,
+  operation: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
   const db = await openDrafts();
   try {
-    return await new Promise<T>((resolve, reject) =>
-      operation(
-        db.transaction("posts", mode).objectStore("posts"),
-        resolve,
-        reject,
-      ),
-    );
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction("posts", mode);
+      const request = operation(tx.objectStore("posts"));
+      let result: T;
+      request.onsuccess = () => {
+        result = request.result;
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error ?? new Error("Draft storage aborted"));
+      tx.onerror = () => reject(tx.error ?? new Error("Draft storage failed"));
+    });
   } finally {
     db.close();
   }
 }
-export function saveDraft(draft: Draft): Promise<void> {
-  return transaction("readwrite", (store, resolve, reject) => {
-    const request = store.put(draft);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  });
+export async function saveDraft(draft: Draft): Promise<void> {
+  await transaction("readwrite", (store) => store.put(draft));
 }
 export function removeDraft(clientId: string): Promise<void> {
-  return transaction("readwrite", (store, resolve, reject) => {
-    const request = store.delete(clientId);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  });
+  return transaction("readwrite", (store) => store.delete(clientId));
 }
-export function listDrafts(ownerId: string): Promise<Draft[]> {
-  return transaction("readonly", (store, resolve, reject) => {
-    const request = store.getAll();
-    request.onsuccess = () =>
-      resolve(
-        (request.result as Draft[])
-          .filter((d) => d.ownerId === ownerId)
-          .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-      );
-    request.onerror = () => reject(request.error);
-  });
+export async function listDrafts(ownerId: string): Promise<Draft[]> {
+  const drafts = await transaction<Draft[]>("readonly", (store) =>
+    store.getAll(),
+  );
+  return drafts
+    .filter((d) => d.ownerId === ownerId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 export async function clearDrafts(ownerId: string): Promise<void> {
   const drafts = await listDrafts(ownerId);
