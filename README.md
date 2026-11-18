@@ -36,7 +36,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-`npm run build` creates the production PWA in `dist`. Test service-worker behavior with a production preview; it is not enabled in development. Fonts currently load from Google Fonts with local serif/sans fallbacks. IndexedDB draft persistence is covered by unit tests; real-device installation and offline/reconnect behavior remain to be verified.
+`npm run build` creates the production PWA in `dist`. Test service-worker behavior with a production preview; it is not enabled in development. Fonts currently load from Google Fonts with local serif/sans fallbacks. IndexedDB draft persistence is covered by unit and desktop/mobile browser tests, including saving while offline and reopening after reconnect. Real-device installation and authenticated server synchronization remain to be verified.
 
 ## Product and decisions
 
