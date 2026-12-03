@@ -58,12 +58,17 @@ function EntryMedia({ paths }: { paths: string[] }) {
 export function PrivateApp() {
   const [session, setSession] = React.useState<Session | null>(null);
   const [ready, setReady] = React.useState(false);
+  const [startupError, setStartupError] = React.useState("");
   React.useEffect(() => {
     const client = supabase!;
-    void client.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setReady(true);
-    });
+    void client.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (error) setStartupError(error.message);
+        setSession(data.session);
+      })
+      .catch((error: unknown) => setStartupError(String(error)))
+      .finally(() => setReady(true));
     const { data } = client.auth.onAuthStateChange((_event, next) =>
       setSession(next),
     );
@@ -78,30 +83,47 @@ export function PrivateApp() {
   return session ? (
     <Reader key={session.user.id} session={session} />
   ) : (
-    <Auth />
+    <Auth initialError={startupError} />
   );
 }
 
-function Auth() {
+function Auth({ initialError }: { initialError: string }) {
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [message, setMessage] = React.useState("");
+  const [message, setMessage] = React.useState(initialError);
+  const [busy, setBusy] = React.useState(false);
   async function submit(mode: "in" | "up") {
-    const result =
-      mode === "in"
-        ? await supabase!.auth.signInWithPassword({ email, password })
-        : await supabase!.auth.signUp({ email, password });
-    setMessage(
-      result.error?.message ??
-        (mode === "up" ? "Check your email to confirm your account." : ""),
-    );
+    setBusy(true);
+    setMessage("");
+    try {
+      const result =
+        mode === "in"
+          ? await supabase!.auth.signInWithPassword({ email, password })
+          : await supabase!.auth.signUp({ email, password });
+      setMessage(
+        result.error?.message ??
+          (mode === "up" ? "Check your email to confirm your account." : ""),
+      );
+    } catch (error) {
+      setMessage(`Sign-in service unavailable. Please retry. ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
   }
   async function google() {
-    const { error } = await supabase!.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: window.location.origin },
-    });
-    if (error) setMessage(error.message);
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await supabase!.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin },
+      });
+      if (error) setMessage(error.message);
+    } catch (error) {
+      setMessage(`Google sign-in unavailable. Please retry. ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <main className="private-app">
@@ -133,12 +155,16 @@ function Auth() {
             onChange={(e) => setPassword(e.target.value)}
           />
         </label>
-        <button className="primary">Sign in</button>
-        <button type="button" onClick={() => void submit("up")}>
+        <button className="primary" disabled={busy}>
+          {busy ? "Please wait…" : "Sign in"}
+        </button>
+        <button type="button" disabled={busy} onClick={() => void submit("up")}>
           Create account
         </button>
       </form>
-      <button onClick={() => void google()}>Continue with Google</button>
+      <button disabled={busy} onClick={() => void google()}>
+        Continue with Google
+      </button>
       {message && <p role="status">{message}</p>}
     </main>
   );

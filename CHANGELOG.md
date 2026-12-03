@@ -12,6 +12,7 @@
 - Added display-name onboarding, photo and audio capture, owner-scoped media upload paths, signed media playback, and offline Blob persistence. Applied the private storage policy migration.
 - Verified in rollback-only two-user SQL probes that another account sees no private books, entries or media objects. Browser preview tests pass on desktop and mobile.
 - Wait for IndexedDB transactions to commit before acknowledging a saved draft. Added desktop/mobile browser checks for offline draft persistence and account separation.
+- Show sign-in service errors instead of leaving the opening screen stuck, and disable duplicate account submissions while a request is pending.
 - Real account sign-in, Google OAuth setup, real media upload, authenticated synchronization, and device offline/reconnect acceptance remain open.
 
 ### Added
