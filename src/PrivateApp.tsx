@@ -1,10 +1,11 @@
 import React from "react";
 import type { Session } from "@supabase/supabase-js";
 import { addBook, loadBooks, supabase, type ReaderBook } from "./supabase";
-import { listDrafts, removeDraft, saveDraft, type Draft } from "./drafts";
+import { listDrafts, saveDraft, type Draft } from "./drafts";
 import { speechAvailable, startDictation } from "./speech";
-import { mediaPath, prepareMedia } from "./media";
+import { prepareMedia } from "./media";
 import type { DraftMedia } from "./drafts";
+import { supabaseSyncGateway, syncDrafts } from "./sync";
 
 function EntryMedia({ paths }: { paths: string[] }) {
   const [urls, setUrls] = React.useState<{ path: string; url: string }[]>([]);
@@ -310,53 +311,18 @@ function Reader({ session }: { session: Session }) {
     syncInFlight.current = true;
     setSyncing(true);
     try {
-      const drafts = await listDrafts(session.user.id);
-      for (const draft of drafts) {
-        const paths: string[] = [];
-        for (const attachment of draft.media ?? []) {
-          const path = mediaPath(draft.ownerId, draft.clientId, attachment);
-          const uploaded = await supabase!.storage
-            .from("post-media")
-            .upload(path, attachment.blob, {
-              upsert: true,
-              contentType: attachment.mime,
-            });
-          if (uploaded.error) throw uploaded.error;
-          paths.push(path);
-        }
-        const payload = {
-          owner_id: draft.ownerId,
-          book_id: draft.bookId,
-          client_id: draft.clientId,
-          type: "post",
-          user_note: draft.note,
-          page_ref: draft.pageRef,
-          media_refs: paths,
-        };
-        const { data, error: insertError } = await supabase!
-          .from("entries")
-          .insert(payload)
-          .select("id,user_note,page_ref,media_refs")
-          .single();
-        if (insertError && insertError.code !== "23505") throw insertError;
-        let acknowledged = data;
-        if (insertError?.code === "23505") {
-          const result = await supabase!
-            .from("entries")
-            .select("id,user_note,page_ref,media_refs")
-            .eq("client_id", draft.clientId)
-            .single();
-          if (result.error) throw result.error;
-          acknowledged = result.data;
-        }
-        await removeDraft(draft.clientId);
-        if (acknowledged && selected === draft.bookId)
-          setEntries((current) =>
-            current.some((e) => e.id === acknowledged.id)
-              ? current
-              : [acknowledged, ...current],
-          );
-      }
+      await syncDrafts(
+        session.user.id,
+        supabaseSyncGateway(supabase!),
+        (acknowledged, draft) => {
+          if (selected === draft.bookId)
+            setEntries((current) =>
+              current.some((e) => e.id === acknowledged.id)
+                ? current
+                : [acknowledged, ...current],
+            );
+        },
+      );
       setPending(await listDrafts(session.user.id));
       setError("");
     } catch (caught) {
