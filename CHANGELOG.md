@@ -14,7 +14,7 @@
 - Wait for IndexedDB transactions to commit before acknowledging a saved draft. Added desktop/mobile browser checks for offline draft persistence and account separation.
 - Show sign-in service errors instead of leaving the opening screen stuck, and disable duplicate account submissions while a request is pending.
 - Extracted draft synchronization and tested partial media-upload recovery and duplicate insert acknowledgement.
-- Restored the paused free development Supabase project; live Auth settings still report Google sign-in disabled.
+- Restored the paused free development Supabase project. Live Auth settings now report Google enabled, and OAuth redirects to Google; completing consent and returning to the app remains to be verified.
 - Real account sign-in, Google OAuth setup, real media upload, authenticated synchronization, and device offline/reconnect acceptance remain open.
 
 ### Added
